@@ -114,7 +114,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Separations Preview",
             [],
             None,
-            "{on?: bool, plates?: [names], toggle?: plate, only?: plate} Separations Preview: show the chosen plates (one plate = greyscale ink coverage) → {on, plates: [{name, spot, visible, rgb}]}",
+            "{on?: bool, plates?: [names], toggle?: plate, only?: plate} Separations Preview: show the chosen plates (one plate = greyscale ink coverage); with no parameters it toggles → {on, plates: [{name, spot, visible, rgb}]}",
             always,
             separations
         ),
@@ -509,8 +509,11 @@ fn separations(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|d| proof::plates(&d.doc).into_iter().map(|p| p.name).collect())
         .unwrap_or_else(|| cms::PROCESS_PLATES.iter().map(|s| s.to_string()).collect());
     let check = |n: &str| if all.iter().any(|a| a == n) { Ok(n.to_string()) } else { Err(bad(C, format!("unknown plate `{n}`"))) };
-    if let Some(on) = p.get("on").and_then(Value::as_bool) {
-        v.separations = if on { Some(v.separations.take().unwrap_or_else(|| all.clone())) } else { None };
+    let has = |k: &str| p.get(k).is_some();
+    if has("on") || (!has("plates") && !has("only") && !has("toggle")) {
+        // A menu item (no parameters) toggles; otherwise `on` turns it on or off as given.
+        let on = p.get("on").and_then(Value::as_bool).or(Some(!v.separations.is_some()));
+        v.separations = if on == Some(true) { Some(v.separations.take().unwrap_or_else(|| all.clone())) } else { None };
     }
     if let Some(a) = p.get("plates").and_then(Value::as_array) {
         v.separations = Some(a.iter().filter_map(Value::as_str).map(check).collect::<Result<Vec<_>>>()?);

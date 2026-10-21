@@ -413,11 +413,27 @@ pub(crate) fn ink_names(it: &mut FlexArrayIter<'_>) -> Option<(bool, Vec<String>
         _ => return None,
     };
     let names = if device_n {
-        it.next::<Array<'_>>()?.iter::<Name<'_>>().map(|n| n.as_str().to_string()).collect()
+        it.next::<Array<'_>>()?.iter::<Name<'_>>().map(|n| ink_name(&n)).collect()
     } else {
-        vec![it.next::<Name<'_>>()?.as_str().to_string()]
+        vec![it.next::<Name<'_>>().map(|n| ink_name(&n))?]
     };
     Some((device_n, names))
+}
+
+/// The colour-space name of one colorant as a stable, distinct swatch name. A name whose bytes
+/// aren't valid UTF-8 (`Name::as_str` would report every one of them as the same `{non-ascii
+/// key}`, merging different spot inks into one plate) keeps them apart as `#HHHH` of its hex.
+fn ink_name(n: &Name<'_>) -> String {
+    match core::str::from_utf8(n.as_ref()) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            let mut hex = String::with_capacity(n.as_ref().len() * 3);
+            for b in n.as_ref() {
+                hex.push_str(&format!("#{b:02X}"));
+            }
+            hex
+        }
+    }
 }
 
 /// An object written in place (references are visited as objects of their own).

@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use vectorcraft_color::Color;
 use vectorcraft_color::blend::{cmyk_planes, planes_cmyk};
-use vectorcraft_color::cms::{self, Cms, CmykLut, ProofLut, lab};
+use vectorcraft_color::cms::{self, Cms, CmykLut, ProofLut, ProofSetup, lab};
 use vectorcraft_doc::cmyk::Inks;
 use vectorcraft_doc::{ColorMode, Document, ImageBlob};
 use vello_cpu::Pixmap;
@@ -362,6 +362,56 @@ pub(crate) fn ink_image(key: &ImageKey, pm: &Arc<Pixmap>, ink: Ink, blob: Option
     (want, if ink == Ink::K { k } else { cmy })
 }
 
+/// A placed image's pixels in a Separations Preview: each screen pixel shown as the visible
+/// plates' coverage [`crate::proof::plate_inks_lut`]. Cached with the images by the proof's
+/// generation. A placed CMYK image's own inks are separated; the other pixels leave the screen
+/// colours. `None` for images that don't show (outline mode is handled by the caller).
+pub(crate) fn separations_image(
+    key: &ImageKey,
+    pm: &Arc<Pixmap>,
+    proof: &ProofSetup,
+    blob: Option<&ImageBlob>,
+    touch: bool,
+) -> (ImageKey, Arc<Pixmap>) {
+    let c = cms::active();
+    let visible = proof.separations.as_deref().unwrap_or(&[]);
+    let (lut, generation) = crate::proof::plate_inks_lut(&c, proof, visible);
+    // A separate generation keeps separations pixels apart from the same image's other planes.
+    let want = ImageKey { ink: Ink::Display, luts: (key.luts.0, generation), ..key.clone() };
+    let hit = {
+        let mut s = images::store();
+        if touch { s.get(&want) } else { s.peek(&want) }
+    };
+    if let Some(p) = hit {
+        return (want, p);
+    }
+    let size = (pm.width() as u32, pm.height() as u32);
+    // A placed CMYK image separates its own inks; the other images leave the visible plates.
+    let cmyk = key.luts.0 != 0 && key.adjust.is_none() && !key.grey;
+    let inks = blob.filter(|_| cmyk).and_then(ImageBlob::cmyk).filter(|i| (i.width, i.height) == size);
+    let mut out = Pixmap::new(pm.width(), pm.height());
+    if let Some(inks) = &inks {
+        for (o, p) in out.data_mut().iter_mut().zip(inks.data.as_chunks::<4>().0) {
+            let ink = p.map(|v| v as f32 / 255.0);
+            let [r, g, b] = crate::proof::plate_inks_color(&c, proof, visible, ink);
+            *o = PremulRgba8 { r: (r * 255.0).round() as u8, g: (g * 255.0).round() as u8, b: (b * 255.0).round() as u8, a: 255 };
+        }
+        let pm = images::store().insert(want.clone(), Arc::new(out));
+        return (want, pm);
+    }
+    for (o, s) in out.data_mut().iter_mut().zip(pm.data()) {
+        let a = s.a;
+        if a == 0 {
+            continue;
+        }
+        let un = |v: u8| (v as f32 / a as f32).min(1.0);
+        let [r, g, b] = lut.apply([un(s.r), un(s.g), un(s.b)]).map(|v| (v.clamp(0.0, 1.0) * a as f32).round() as u8);
+        *o = PremulRgba8 { r, g, b, a };
+    }
+    let pm = images::store().insert(want.clone(), Arc::new(out));
+    (want, pm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +472,48 @@ mod tests {
         assert_eq!(Ink::Display.fixed8([12, 34, 56, 78]), [12, 34, 56, 78]);
         assert_eq!(Ink::K.rgb(&Color::gray(0.25)), [0.75; 3]);
         assert_eq!(Ink::Cmy.rgb(&Color::cmyk(0.1, 0.2, 0.3, 0.4)), [0.9, 0.8, 0.7]);
+    }
+
+    #[test]
+    fn separations_preview_separates_placed_images() {
+        use vectorcraft_color::Paint;
+        use vectorcraft_doc::{Appearance, ImageObject, Node, NodeKind};
+        use vectorcraft_geom::{Affine, Rect, shapes};
+
+        use crate::Renderer;
+
+        // A placed CMYK image whose inks are [C, M, Y, K] = [25%, 0, 0, 0] for every pixel.
+        let cink = [63u8, 0, 0, 0];
+        let mut d = Document::new_with_mode(20.0, 10.0, ColorMode::Cmyk);
+        d.images.insert("img".into(), ImageBlob::cmyk_tiff(&Inks::new(2, 2, cink.repeat(4)).unwrap()).unwrap());
+        let l = d.layers[0].id;
+        let im = ImageObject { key: "img".into(), width: 2, height: 2, xf: Affine::scale(5.0), link: None, placement: Default::default() };
+        let n = Node::new(d.alloc_id(), NodeKind::Image(Box::new(im)));
+        d.insert(Some(l), 0, n).unwrap();
+
+        // The same inks as a filled rectangle beside it, for comparison.
+        let fill = Color::cmyk(25.0 / 255.0, 0.0, 0.0, 0.0);
+        let n =
+            Node::path(d.alloc_id(), shapes::rectangle(Rect::new(10.0, 0.0, 20.0, 10.0)), Appearance::basic(Paint::solid(fill), Paint::None, 0.0));
+        d.insert(Some(l), 1, n).unwrap();
+
+        let proof = crate::proof::ProofSetup { separations: Some(vec!["Cyan".into()]), ..Default::default() };
+        let opts = crate::RenderOptions { proof: Some(proof), ..Default::default() };
+        let region = Rect::new(0.0, 0.0, 20.0, 10.0);
+        let shown = Renderer::new().render_region_with(&d, region, 1.0, &opts).pixels;
+        let at = |px: &[u8], x: usize| px[(5 * 20 + x) * 4..][..4].to_vec();
+        let (image, fill) = (at(&shown, 5), at(&shown, 15));
+        // Both are the Cyan plate as greyscale ink coverage: 75 % paper shows (25 % ink covers it).
+        let expect = (255.0 * (1.0 - 25.0 / 255.0)).round() as u8;
+        assert!(image[0].abs_diff(expect) <= 3, "image pixel {image:?} vs fill {fill:?}");
+        assert!(image.iter().zip(&fill).all(|(a, b)| a.abs_diff(*b) <= 3), "image {image:?} vs fill {fill:?}");
+        // The other plates are blank: no Magenta/Yellow/Black ink is in the image.
+        for plate in ["Magenta", "Yellow", "Black"] {
+            let proof = crate::proof::ProofSetup { separations: Some(vec![plate.into()]), ..Default::default() };
+            let opts = crate::RenderOptions { proof: Some(proof), ..Default::default() };
+            let shown = Renderer::new().render_region_with(&d, region, 1.0, &opts).pixels;
+            let px = &shown[(5 * 20 + 5) * 4..][..4];
+            assert!(px[0] >= 250, "{plate} plate should be paper at the image: {px:?}");
+        }
     }
 }

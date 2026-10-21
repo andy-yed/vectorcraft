@@ -1912,7 +1912,14 @@ impl Renderer {
         let mips = f.opts.image_mips;
         let pixels = if outline && !f.doc.setup.outline_images { None } else { self.image_pixmap(f.doc, &im.key, outline, !mips) };
         if let Some((key, pm)) = pixels {
-            let (key, pm) = if outline { (key, pm) } else { ink::ink_image(&key, &pm, f.ink, f.doc.images.get(&im.key), !mips) };
+            let (key, pm) = if outline {
+                (key, pm)
+            } else if let Some(proof) = f.opts.proof.as_ref().filter(|p| p.separations.is_some()) {
+                // Separations Preview: each image pixel shown as the visible plates' coverage.
+                ink::separations_image(&key, &pm, proof, f.doc.images.get(&im.key), !mips)
+            } else {
+                ink::ink_image(&key, &pm, f.ink, f.doc.images.get(&im.key), !mips)
+            };
             let pm = if mips { image_mip(&key, pm, f.view * im.xf * Affine::scale_non_uniform(im.width as f64, im.height as f64)) } else { pm };
             let sx = im.width as f64 / pm.width().max(1) as f64;
             let sy = im.height as f64 / pm.height().max(1) as f64;

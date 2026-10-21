@@ -8,7 +8,8 @@
 //!   renders as greyscale ink coverage (black = 100%); with several, the visible inks are
 //!   composited through the proof profile, spots multiplied on top. Colours linked to the
 //!   Registration swatch print their tint on every plate, spot plates included.
-//!   Placed raster images are not separated (limitation).
+//!   Placed raster images are separated too: a placed CMYK image prints its own inks, the other
+//!   images leave the visible plates' coverage through a cached 17³ LUT ([`plate_inks_lut`]).
 //! * **Overprint Preview** (and Separations Preview, which implies it): fills and strokes that
 //!   overprint ([`vectorcraft_doc::FillLayer::overprint`], characters' too) are drawn with
 //!   Darken, which approximates their inks printing over the inks below: a zero ink lets the
@@ -19,9 +20,10 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
-use vectorcraft_color::cms::{self, Cms, PROCESS_PLATES};
+use vectorcraft_color::cms::{self, Cms, PROCESS_PLATES, ProofLut};
 pub use vectorcraft_color::cms::{Intent, ProofSetup, ProofTarget};
 use vectorcraft_color::{Color, Swatch, SwatchGroup};
 pub use vectorcraft_doc::inks::{Inks, Link, Plate, inks, map_document_colors, map_node_colors, plates, spot_color};
@@ -63,6 +65,47 @@ fn plate_color(doc: &Document, c: &Cms, proof: &ProofSetup, visible: &[String], 
     let [r, g, b] = c.srgb_to_rgb(rgb);
     Color::Rgb { r, g, b }
 }
+
+/// The display colour of CMYK inks `cmyk` under Separations Preview: with the visible `visible`
+/// plates of `proof`, as [`plate_color`] shows a vector colour, but for raster pixels (which have
+/// no swatch link, so no spot ink). The display sRGB of the visible plates' ink coverage.
+pub(crate) fn plate_inks_color(c: &Cms, proof: &ProofSetup, visible: &[String], cmyk: [f32; 4]) -> [f32; 3] {
+    let rgb = if visible.len() == 1 {
+        let on = PROCESS_PLATES.iter().position(|p| *p == &visible[0]).map_or(0.0, |i| cmyk[i]);
+        [1.0 - on; 3]
+    } else {
+        let mut cmyk = cmyk;
+        for (i, p) in PROCESS_PLATES.iter().enumerate() {
+            if !visible.iter().any(|v| v == p) {
+                cmyk[i] = 0.0;
+            }
+        }
+        c.proof_cmyk_to_srgb(cmyk, proof)
+    };
+    c.srgb_to_rgb(rgb)
+}
+
+/// A cached 17³ LUT turning screen sRGB into the visible plates' coverage, for the raster images
+/// of a Separations Preview, and its generation ((re)built whenever the proof or the visible
+/// plates change). Raster images have no swatch link, so only process inks contribute.
+pub(crate) fn plate_inks_lut(c: &Cms, proof: &ProofSetup, visible: &[String]) -> (Arc<ProofLut>, u64) {
+    let key = (proof.clone(), visible.to_vec());
+    let mut s = IMAGE_LUTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, lut, g)) = s.iter().find(|(k, _, _)| *k == key) {
+        return (lut.clone(), *g);
+    }
+    let intent = proof.intent;
+    let lut = Arc::new(ProofLut::build(|srgb| plate_inks_color(c, proof, visible, c.srgb_to_cmyk(srgb, intent))));
+    let g = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    s.push((key, lut.clone(), g));
+    if s.len() > 8 {
+        s.remove(0);
+    }
+    (lut, g)
+}
+
+static IMAGE_LUTS: Mutex<Vec<((ProofSetup, Vec<String>), Arc<ProofLut>, u64)>> = Mutex::new(Vec::new());
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The art a renderer drew with Overprint Preview or Separations Preview, kept for its next frame
 /// ([`prepare`]): the document's layers and symbol art as they were, each beside the art drawn for

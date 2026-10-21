@@ -1805,6 +1805,7 @@ pub fn checked(app: &VectorcraftApp, id: &str, p: &Value) -> Option<bool> {
         "object.slice.clipToArtboard" => app.session.active().is_some_and(|d| d.doc.slices_clip_to_artboard),
         "view.proofColors" => vectorcraft_render::proof::view().proof_colors,
         "view.overprintPreview" => vectorcraft_render::proof::view().overprint,
+        "view.separationsPreview" => vectorcraft_render::proof::view().separations.is_some(),
         "view.proofSetup" => p.get("target").and_then(Value::as_str) == Some(vectorcraft_render::proof::view().setup.target.id().as_str()),
         "perspective.grid.snap" => perspective_grid(app).is_some_and(|g| g.snap),
         "perspective.grid.lockStation" => perspective_grid(app).is_some_and(|g| g.lock_station),
@@ -2813,7 +2814,6 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
             "View",
             vec![
                 c("Outline", "view.outline"),
-                c("Overprint Preview", "view.overprintPreview"),
                 c("Pixel Preview", "view.pixelPreview"),
                 c("Trim View", "view.trimView"),
                 c("Presentation Mode", "view.presentation"),
@@ -2840,6 +2840,7 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
                     ],
                 ),
                 c("Proof Colors", "view.proofColors"),
+                c("Overprint Preview", "view.overprintPreview"),
                 Sep,
                 c("Zoom In", "view.zoomIn"),
                 c("Zoom Out", "view.zoomOut"),
