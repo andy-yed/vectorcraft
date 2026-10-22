@@ -8,7 +8,7 @@ use vectorcraft_color::Color;
 use vectorcraft_doc::hit::{HitOptions, objects_at};
 use vectorcraft_doc::trapping::{self, TrapDirection, TrapSpec};
 use vectorcraft_doc::{Document, Node, NodeId, NodeKind};
-use vectorcraft_geom::Point;
+use vectorcraft_geom::{FillRule, PathData, Point, Rect};
 use vectorcraft_pathops as po;
 
 use super::edit::selected_roots;
@@ -30,7 +30,11 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             |s, p| {
                 let (scope, skip_empty_bg) = TrapScope::auto(p);
-                run_trap(s, p, "object.trap.auto", scope, |doc, id, mine, spec| auto_delta(doc, id, mine, spec, skip_empty_bg))
+                if scope == TrapScope::Document {
+                    run_document_trap(s, p, "object.trap.auto")
+                } else {
+                    run_trap(s, p, "object.trap.auto", TrapScope::Selection, |doc, id, mine, spec| auto_delta(doc, id, mine, spec, skip_empty_bg))
+                }
             }
         ),
         cmd!(
@@ -246,6 +250,120 @@ fn run_trap(
             TrapScope::Selection => "Trap: offset collapsed the shapes or they have no paintable outline".into(),
             TrapScope::Document => "Trap: no colour-on-colour edge to compensate (objects sit on empty paper or are too small to offset)".into(),
         }));
+    }
+    Ok(json!({ "changed": changed }))
+}
+
+/// True when two bounding boxes already overlap or sit within `d` of touching — the only
+/// shape pairs worth testing for a colour-on-colour trap, cutting down the boolean cost.
+fn overlap_near(a: Rect, b: Rect, d: f64) -> bool {
+    a.x0 - d <= b.x1 && b.x0 - d <= a.x1 && a.y0 - d <= b.y1 && b.y0 - d <= a.y1
+}
+
+/// Document-wide Auto Trap (全文档自动扩缩). Unlike a manual spread/choke that nudges a whole
+/// shape's outline, this passes every pair of neighbouring shapes and, where the shallower shape
+/// is clearly lighter than its neighbour (明度差 > 阈值), grows the lighter one **into the darker
+/// one's own ink region only**:  `lighter ∪ (lighter.outline_off_by_d ∩ darker)`. That overlap band
+/// lands exclusively on the colour-on-colour boundary solved by booleans, so:
+///
+/// * it never bristles out onto white paper (the added area is `∩ darker`), matching the
+///   plate_making_space_zcode "全部与白色相邻的图形都不扩" rule;
+/// * it never shrinks the darker shape as a whole (深色不被整体收窄), it only adds a thin band of
+///   the lighter ink under the darker neighbour inside their common edge;
+/// * each object keeps its paper-facing and other edges untouched — only the mutual edge moves.
+///
+/// High-contrast edges converge to the smaller `contrast_floor` amount (方案九), and a user-supplied
+/// `offset` caps the width. All shapes are committed in one undo step.
+fn run_document_trap(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
+    let spec = TrapSpec::default();
+    let user_pt = base_len(p);
+    let doc_ref = &s.doc()?.doc;
+    let ids = doc_shape_ids(doc_ref);
+
+    // Snapshot every paintable leaf shape in document coords: id, path, fill rule and fill colour.
+    let mut shapes: Vec<(NodeId, PathData, FillRule, Color)> = Vec::new();
+    let mut bounds: Vec<Option<Rect>> = Vec::new();
+    for id in &ids {
+        if let Some(n) = doc_ref.node(*id) {
+            if let (Some((path, rule)), Some(c)) = (node_path(n), fill_color(n)) {
+                bounds.push(n.geometric_bounds());
+                shapes.push((*id, path, rule, c));
+            }
+        }
+    }
+    if shapes.is_empty() {
+        return Err(bad(cmd, "no paintable shape found in the document to trap"));
+    }
+
+    let equal = spec.equal_lightness; // f32, colour luminance is f32
+    let mut edits: Vec<(NodeId, PathData, FillRule)> = Vec::new();
+    for i in 0..shapes.len() {
+        let (idi, ref pi, ref rulei, ref ci) = shapes[i];
+        let bi = bounds[i];
+        let base = po::normalize(pi, *rulei);
+        if base.is_empty() {
+            continue;
+        }
+        let mut all: Vec<PathData> = Vec::new();
+        let mut has_band = false;
+        for j in 0..shapes.len() {
+            if i == j {
+                continue;
+            }
+            let (_idj, ref pj, ref rulej, ref cj) = shapes[j];
+            // 浅色只向明显更深的邻色扩; 明度接近/更黑的不作扩张源 (方向由明度差决定).
+            if ci.luminance() - cj.luminance() <= equal {
+                continue;
+            }
+            let amount_pt = (trapping::amount(*ci, *cj, &spec) as f64) * MM_PT;
+            let delta = amount_pt.min(user_pt);
+            if delta <= 0.0 {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (bi, bounds[j]) {
+                if !overlap_near(a, b, delta) {
+                    continue;
+                }
+            }
+            let grown = po::offset_path(&base, delta, po::Join::Round, 4.0);
+            if grown.is_empty() {
+                continue;
+            }
+            // 扩张带 = 浅色外扩 ∩ 深色实际墨区: 只落在两色叠压/贴靠的边界, 不碰白纸.
+            let band = po::boolean(&grown, *rulei, pj, *rulej, po::BoolOp::Intersect);
+            if !band.is_empty() {
+                has_band = true;
+                all.push(band);
+            }
+        }
+        if !has_band {
+            continue;
+        }
+        all.insert(0, base);
+        let refs: Vec<(&PathData, FillRule)> = all.iter().map(|pd| (pd, *rulei)).collect();
+        let merged = po::unite_all(&refs);
+        if !merged.is_empty() {
+            edits.push((idi, merged, *rulei));
+        }
+    }
+    if edits.is_empty() {
+        return Err(EngineError::Other(
+            "Trap: no colour-on-colour edge to compensate (shapes sit on empty paper or their edges are too far apart to offset)".into(),
+        ));
+    }
+
+    let changed = edit_counted(s, "Trap", |d| {
+        let mut changed = 0;
+        for (id, merged, rule) in &edits {
+            if let Some(n) = d.node_mut(*id) {
+                n.kind = NodeKind::Path { path: merged.clone(), rule: *rule, live: None, clipping: false, guide: false };
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    })?;
+    if changed == 0 {
+        return Err(EngineError::Other("Trap: no colour-on-colour edge resolved".into()));
     }
     Ok(json!({ "changed": changed }))
 }
