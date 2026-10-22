@@ -24,6 +24,8 @@ image = { workspace = true }
 jpeg-encoder = { workspace = true }
 craft-pdf = { workspace = true }
 log = { workspace = true }
+# Decoding spot-ink names written in a legacy byte encoding (e.g. a GBK Chinese `.ai`).
+encoding_rs = { workspace = true }
 smallvec = "1"
 weezl = "0.1"
 serde = { workspace = true }

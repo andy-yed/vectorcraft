@@ -157,6 +157,9 @@ impl Renderer {
         if format == RasterFormat::Psd {
             return psd::export(self, doc, region, opts);
         }
+        if format == RasterFormat::Tiff && opts.tiff.color_model == jpeg::ColorModel::Cmyk && opts.tiff.device_n {
+            return self.export_region_device_n(doc, region, opts);
+        }
         if opts.cmyk(format) {
             let (w, h) = crate::region_pixels(region, opts.scale());
             let inks = self.render_region_inks(doc, region, opts.scale(), &opts.render_options(format));
@@ -167,6 +170,46 @@ impl Renderer {
         }
         let img = self.render_region_with(doc, region, opts.scale(), &opts.render_options(format));
         opts.encode(&img, format)
+    }
+
+    /// `region` of `doc` as a DeviceN (multi-channel) TIFF: one sample per document plate — the four
+    /// process inks and every spot swatch ([`vectorcraft_doc::inks::plates`]) — each plate drawn as
+    /// its own ink-amount channel ([`Renderer::render_region_separated`]) and named in the file's
+    /// `InkNames` tag. CMYK TIFF export with the DeviceN option on writes this.
+    pub fn export_region_device_n(&mut self, doc: &Document, region: Rect, opts: &RasterExportOptions) -> Result<Vec<u8>, String> {
+        let plates = vectorcraft_doc::inks::plates(doc);
+        let names: Vec<String> = plates.iter().map(|p| p.name.clone()).collect();
+        let images = self.render_region_separated(doc, region, opts.scale(), &names);
+        // Photoshop reads a process ink as 0 = no ink (white paper), but a spot ink it owns the
+        // print convention of 0 = full ink. `render_region_separated` returns ink amounts where
+        // 0 = no ink for every plate, so the spot plates are inverted here: plain paper (no ink)
+        // becomes a blank spot channel and only inked marks carry coverage.
+        let mut images = images;
+        let n = names.len();
+        for (plate, p) in plates.iter().enumerate() {
+            if p.spot {
+                for px in images.chunks_exact_mut(n) {
+                    px[plate] = 255 - px[plate];
+                }
+            }
+        }
+        let (w, h) = crate::region_pixels(region, opts.scale());
+        // Spot plates carry their display colour as CMYK for the Photoshop IRB; the four process
+        // plates (no colour) aren't part of it. The same CMYK the ink panel shows is used.
+        let cms = vectorcraft_color::cms::active();
+        let ink_plates: Vec<tiff::InkPlate> = plates
+            .iter()
+            .map(|p| tiff::InkPlate {
+                name: &p.name,
+                cmyk: if p.spot {
+                    let c = cms.srgb_to_cmyk(p.rgb, vectorcraft_color::cms::Intent::Perceptual);
+                    Some(c.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8))
+                } else {
+                    None
+                },
+            })
+            .collect();
+        tiff::encode_device_n(&images, w, h, opts.ppi, &opts.tiff, &ink_plates)
     }
 }
 
@@ -181,6 +224,12 @@ pub(crate) fn jpeg(img: &Rendered, quality: u8, ppi: Option<f64>) -> Result<Vec<
 pub fn on_white(p: &[u8; 4]) -> [u8; 3] {
     let a = u32::from(p[3]);
     [0, 1, 2].map(|i| ((u32::from(p[i]) * a + 255 * (255 - a) + 127) / 255) as u8)
+}
+
+/// `s` as GBK bytes (the encoding Adobe's own files use for Chinese spot names). Characters GBK
+/// cannot represent become the encoder's substitution byte, so the call never fails.
+pub fn gbk(s: &str) -> Vec<u8> {
+    encoding_rs::GBK.encode(s).0.into_owned()
 }
 
 /// Lossless WebP.

@@ -24,6 +24,8 @@ jpeg-encoder = { workspace = true }
 gif = { workspace = true }
 # TIFF LZW compression (MIT OR Apache-2.0; already used by the image crate's TIFF reader).
 weezl = "0.1"
+# GBK (Chinese) spot-name encoding in the Photoshop IRB of a DeviceN TIFF.
+encoding_rs = { workspace = true }
 log = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

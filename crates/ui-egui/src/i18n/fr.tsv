@@ -2648,6 +2648,7 @@
 	Save a Copy	Enregistrer une copie
 	Save a Copy…	Enregistrer une copie…
 	Save As	Enregistrer sous
+	Save as TIFF…	Enregistrer au format TIFF...
 	Save as PDF…	Enregistrer au format PDF…
 	Save as preset:	Enregistrer comme paramètre prédéfini :
 	Save as Template	Enregistrer comme modèle
@@ -2836,6 +2837,7 @@
 	Send to Back	Arrière-plan
 	Send to Current Layer	Envoyer sur le calque actif
 	Sentence case	Majuscule en début de phrase
+	Separate by Plates (spot inks in the print)	Séparer par plaques (utiliser les encres d'accompagnement)
 	Separate colors into rows	Séparer les couleurs en lignes
 	Separate several keywords with commas.	Séparez plusieurs mots-clés par des virgules.
 	Separations list the document's inks here: one page per ink that prints.	Les séparations listent ici les encres du document : une page par encre imprimée.

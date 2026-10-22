@@ -2682,6 +2682,7 @@ mark-style	Japanese	Giapponese
 	Save a Copy	Salva una copia
 	Save a Copy…	Salva una copia…
 	Save As	Salva con nome
+	Save as TIFF…	Salva come TIFF...
 	Save as PDF…	Salva come PDF…
 	Save as preset:	Salva come preset:
 	Save as Template	Salva come modello
@@ -2872,6 +2873,7 @@ mark-style	Japanese	Giapponese
 	Send to Back	Porta in fondo
 	Send to Current Layer	Sposta sul livello corrente
 	Sentence case	Maiuscola a inizio frase
+	Separate by Plates (spot inks in the print)	Separa per lastre (usa inchiostri di stampa)
 	Separate colors into rows	Separa i colori in righe
 	Separate several keywords with commas.	Separa più parole chiave con virgole.
 	Separations list the document's inks here: one page per ink that prints.	Qui le separazioni elencano gli inchiostri del documento: una pagina per ogni inchiostro stampato.

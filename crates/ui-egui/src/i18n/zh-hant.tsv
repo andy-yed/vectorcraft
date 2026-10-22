@@ -3400,6 +3400,7 @@ mark-style	Japanese	日式
 	Save a Copy	儲存拷貝
 	Save a Copy…	儲存拷貝…
 	Save As	另存新檔
+	Save as TIFF…	另存為TIFF...
 	Save as PDF…	儲存為 PDF…
 	Save as preset:	儲存為預設集：
 	Save as Template	另存範本
@@ -3589,6 +3590,7 @@ mark-style	Japanese	日式
 	Send to Back	移至最後
 	Send to Current Layer	移至目前圖層
 	Sentence case	句首大寫
+	Separate by Plates (spot inks in the print)	依印版分色 (使用專色油墨)
 	Separate colors into rows	將顏色分成多列
 	Separate several keywords with commas.	多個關鍵字請以逗號分隔。
 	Separations list the document's inks here: one page per ink that prints.	分色會在此列出文件的油墨：每種會列印的油墨各一頁。

@@ -854,6 +854,36 @@ impl Renderer {
         self.render_as(doc, w, h, view, opts, true).pixels
     }
 
+    /// `region` of `doc` as one ink-amount channel per printing plate in `names` (the process inks
+    /// and spot inks the *Separations* panel lists), `names.len()` bytes a pixel (0 = no ink): each
+    /// plate is rendered like the Separations Preview with that plate alone visible, so its ink
+    /// coverage comes out as a greyscale (black = full ink) which becomes the channel. Total colour
+    /// is preserved plate by plate, spots included. A DeviceN (multi-channel) TIFF export draws
+    /// this, so its samples stand for the document's real plates.
+    pub fn render_region_separated(&mut self, doc: &Document, region: Rect, scale: f64, names: &[String]) -> Vec<u8> {
+        let (w, h) = region_pixels(region, scale);
+        let n = names.len();
+        let mut out = vec![0u8; w as usize * h as usize * n];
+        for (i, name) in names.iter().enumerate() {
+            let separations = Some(vec![name.to_string()]);
+            let p = proof::ProofSetup { separations, ..Default::default() };
+            let opts = RenderOptions { proof: Some(p), skip_templates: true, ..Default::default() };
+            let img = self.render_region_with(doc, region, scale, &opts);
+            debug_assert_eq!(img.width as usize, w as usize);
+            for (pix, px) in img.pixels.as_chunks::<4>().0.iter().enumerate() {
+                // A single visible plate renders as greyscale ink coverage (black = 100% ink).
+                // The pixels are premultiplied alpha: a transparent background is (0,0,0,0) whose
+                // red channel alone would read as 100% ink. Composite onto white first — colour
+                // plus the white left over by the alpha — so paper (transparent or white) is no
+                // ink and only inked black marks carry coverage.
+                let gray = u32::from(px[0]) + u32::from(255 - px[3]);
+                let gray = gray.min(255) as u8;
+                out[pix * n + i] = 255 - gray;
+            }
+        }
+        out
+    }
+
     /// Render a single node (thumbnails, previews) fitted into `size`×`size` pixels.
     pub fn render_thumbnail(&mut self, doc: &Document, id: NodeId, size: u32) -> Option<Rendered> {
         self.render_node_thumbnail(doc, doc.node(id)?, size, None)

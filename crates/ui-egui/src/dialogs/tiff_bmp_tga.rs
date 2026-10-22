@@ -36,6 +36,7 @@ pub(super) fn defaults(id: &str, cmyk: bool, o: &mut Map<String, Value>) {
                 ("byteOrder".into(), json!(t.byte_order.id())),
                 ("lzw".into(), json!(t.lzw)),
                 ("embedIcc".into(), json!(t.embed_icc)),
+                ("deviceN".into(), json!(false)),
             ]);
         }
         "bmp" => {
@@ -99,6 +100,13 @@ fn tiff_rows(ui: &mut egui::Ui, d: &mut Dialog, label: Label) {
         form::check(ui, d, "embedIcc", tl!("Embed ICC Profile"));
     });
     ui.end_row();
+
+    let cmyk = ColorModel::from_id(&d.str("colorModel")).map_or(false, |m| m == ColorModel::Cmyk);
+    if cmyk {
+        ui.label("");
+        form::check(ui, d, "deviceN", tl!("Separate by Plates (spot inks in the print)"));
+        ui.end_row();
+    }
 }
 
 fn bmp_rows(ui: &mut egui::Ui, d: &mut Dialog, label: Label) {

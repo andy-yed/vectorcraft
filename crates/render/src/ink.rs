@@ -504,7 +504,7 @@ mod tests {
         let at = |px: &[u8], x: usize| px[(5 * 20 + x) * 4..][..4].to_vec();
         let (image, fill) = (at(&shown, 5), at(&shown, 15));
         // Both are the Cyan plate as greyscale ink coverage: 75 % paper shows (25 % ink covers it).
-        let expect = (255.0 * (1.0 - 25.0 / 255.0)).round() as u8;
+        let expect = (255.0f64 * (1.0 - 25.0 / 255.0)).round() as u8;
         assert!(image[0].abs_diff(expect) <= 3, "image pixel {image:?} vs fill {fill:?}");
         assert!(image.iter().zip(&fill).all(|(a, b)| a.abs_diff(*b) <= 3), "image {image:?} vs fill {fill:?}");
         // The other plates are blank: no Magenta/Yellow/Black ink is in the image.

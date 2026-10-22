@@ -422,18 +422,33 @@ pub(crate) fn ink_names(it: &mut FlexArrayIter<'_>) -> Option<(bool, Vec<String>
 
 /// The colour-space name of one colorant as a stable, distinct swatch name. A name whose bytes
 /// aren't valid UTF-8 (`Name::as_str` would report every one of them as the same `{non-ascii
-/// key}`, merging different spot inks into one plate) keeps them apart as `#HHHH` of its hex.
+/// key}`, merging different spot inks into one plate) keeps them apart. Most `.ai` files write
+/// such names in a legacy byte encoding (GBK/GB2312 Simplified-Chinese is common), so those are
+/// decoded to their real characters first; anything else falls back to the `#HH` hex of its bytes.
 fn ink_name(n: &Name<'_>) -> String {
-    match core::str::from_utf8(n.as_ref()) {
+    let bytes = n.as_ref();
+    match core::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
         Err(_) => {
-            let mut hex = String::with_capacity(n.as_ref().len() * 3);
-            for b in n.as_ref() {
+            // GBK (and its superset GB18030) covers most CJK names found in the wild. `decoder`
+            // is lenient: an undecodable tail leaves the last bytes in `had_errors`, which we
+            // accept rather than dropping the name (GBK uses two-byte pairs; Windows-made files
+            // commonly carry a few single stray bytes at a CJK name's end).
+            let gb18030 = encoding_rs::GB18030.decode(bytes);
+            if gb18030.0.chars().any(|c| c.is_alphabetic() || c.is_numeric() || is_cjk(c)) {
+                return gb18030.0.into_owned();
+            }
+            let mut hex = String::with_capacity(bytes.len() * 3);
+            for b in bytes {
                 hex.push_str(&format!("#{b:02X}"));
             }
             hex
         }
     }
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF)
 }
 
 /// An object written in place (references are visited as objects of their own).

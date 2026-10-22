@@ -2674,6 +2674,7 @@ mark-style	Japanese	Японський
 	Save a Copy	Зберегти копію
 	Save a Copy…	Зберегти копію…
 	Save As	Зберегти як
+	Save as TIFF…	Зберегти як TIFF...
 	Save as PDF…	Зберегти як PDF…
 	Save as preset:	Зберегти як набір:
 	Save as Template	Зберегти як шаблон
@@ -2864,6 +2865,7 @@ mark-style	Japanese	Японський
 	Send to Back	На задній план
 	Send to Current Layer	Надіслати на поточний шар
 	Sentence case	Як у реченні
+	Separate by Plates (spot inks in the print)	Розділити на друковані форми (використовувати плашечні фарби)
 	Separate colors into rows	Розділити кольори по рядках
 	Separate several keywords with commas.	Розділяйте ключові слова комами.
 	Separations list the document's inks here: one page per ink that prints.	Тут перелічено фарби документа для кольороподілу: одна сторінка на кожну фарбу, що друкується.

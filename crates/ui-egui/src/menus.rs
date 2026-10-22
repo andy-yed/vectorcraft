@@ -158,6 +158,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
         "{} opens SVG Options; with params = document.export {path?, svg?: {…SVG options}, range?…} (a .svgz path writes it gzipped)",
     ),
     ("file.export.png", "Export As PNG…", "", "{path?, …document.export options}; no path: pick the file, then PNG Options"),
+    ("file.export.tiff", "Save As TIFF…", "", "{path?, …document.export options}; no path: pick the file, then TIFF, BMP and Targa Options"),
     (
         "file.exportForScreens",
         "Export for Screens…",
@@ -1151,6 +1152,15 @@ pub fn run_ui_command(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<R
             Ok(Value::Null)
         }),
         "file.export.png" => io::export(app, Some("png"), s("path"), p),
+        "file.export.tiff" if s("path").is_none() => io::target_path(app, None, "tiff").and_then(|path| {
+            let f = vectorcraft_engine::cmd::fileio::format("tiff").ok_or("no TIFF encoder")?;
+            let mut params = if p.is_object() { p.clone() } else { json!({}) };
+            params["format"] = json!("tiff");
+            params["path"] = json!(path);
+            crate::dialogs::open_raster_options(app, f, params);
+            Ok(Value::Null)
+        }),
+        "file.export.tiff" => io::export(app, Some("tiff"), s("path"), p),
         "file.documentSetup" => crate::dialogs::open_document_setup(app),
         "edit.preferences" => {
             crate::prefs_dialog::open(app, s("category").as_deref());
@@ -2369,6 +2379,7 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
                 c("Save a Copy…", "file.saveCopy"),
                 c("Save as Template…", "file.saveAsTemplate"),
                 c("Save as PDF…", "file.export.pdf"),
+                c("Save as TIFF…", "file.export.tiff"),
                 c("Save for Office Documents…", "document.exportForOffice"),
                 c("Revert", "file.revert"),
                 Sep,

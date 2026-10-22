@@ -2631,6 +2631,7 @@ mark-style	Japanese	Japanisch
 	Save a Copy	Kopie speichern
 	Save a Copy…	Kopie speichern…
 	Save As	Speichern unter
+	Save as TIFF…	Als TIFF speichern...
 	Save as PDF…	Als PDF speichern…
 	Save as preset:	Als Vorgabe speichern:
 	Save as Template	Als Vorlage speichern
@@ -2821,6 +2822,7 @@ mark-style	Japanese	Japanisch
 	Send to Back	In den Hintergrund
 	Send to Current Layer	In aktuelle Ebene verschieben
 	Sentence case	Satzanfang groß
+	Separate by Plates (spot inks in the print)	Nach Platten trennen (Sonderfarben verwenden)
 	Separate colors into rows	Farben in Zeilen aufteilen
 	Separate several keywords with commas.	Trennen Sie mehrere Stichwörter durch Kommas.
 	Separations list the document's inks here: one page per ink that prints.	Die Separationen listen hier die Druckfarben des Dokuments auf: eine Seite pro Druckfarbe, die gedruckt wird.

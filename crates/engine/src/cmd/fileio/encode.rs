@@ -165,6 +165,8 @@ struct RasterOptions {
     lossless: Option<bool>,
     lzw: Option<bool>,
     byte_order: Option<String>,
+    /// TIFF: write a plate channel per document ink (DeviceN, spot inks included), not just CMYK.
+    device_n: Option<bool>,
     /// BMP and Targa bits per pixel.
     depth: Option<u8>,
     /// BMP layout: `windows` or `os2`.
@@ -225,6 +227,7 @@ impl RasterOptions {
                 lzw: self.lzw.unwrap_or(true),
                 byte_order: parse(self.byte_order.as_deref(), ByteOrder::from_id, "byteOrder", "little or big")?,
                 embed_icc,
+                device_n: self.device_n.unwrap_or(false),
             },
             bmp: bmp::BmpOptions {
                 os2: parse(self.file_format.as_deref(), bmp_layout, "fileFormat", "windows or os2")?,

@@ -122,6 +122,19 @@ pub struct Image<'a> {
     pub alpha: bool,
 }
 
+/// The printing plates a separated (DeviceN) TIFF's samples stand for, by name in the channels'
+/// order. `null` leaves a separated TIFF the plain CMYK of [`encode_samples`]; some plates mark a
+/// DeviceN file (see [`encode_device_n`]) whose channels number the plates, but — like the files
+/// Photoshop and Illustrator write — no `InkSet`/`InkNames`/`NumberOfInks` tags are emitted: the
+/// plates only carry a conventional name (retained for tooling that reads it) and their count.
+pub struct InkPlate<'a> {
+    /// A conventional ink name (a process name or a spot swatch name), kept as metadata.
+    pub name: &'a str,
+    /// The ink's CMYK colour (each 0..255), for the spot plates (the files Photoshop and
+    /// Illustrator write carry the swatch colours in the IRB). `None` for the process plates.
+    pub cmyk: Option<[u8; 4]>,
+}
+
 /// How [`write`] stores the pixels and what else goes in the file.
 pub struct Layout<'a> {
     pub byte_order: ByteOrder,
@@ -130,6 +143,8 @@ pub struct Layout<'a> {
     pub ppi: f64,
     /// A colour profile to embed.
     pub icc: Option<&'a [u8]>,
+    /// The plates by channel, the number of samples aside. `None`/empty: plain CMYK (`InkSet: 1`).
+    pub plates: Option<&'a [InkPlate<'a>]>,
 }
 
 /// Uncompressed bytes per strip (the size the TIFF specification recommends).
@@ -226,8 +241,18 @@ pub fn write(img: &Image, l: &Layout) -> Result<Vec<u8>, String> {
         (305, Values::Ascii(b"VectorCraft\0".to_vec())),
     ];
     if img.photometric == Photometric::Separated {
-        // InkSet: CMYK.
+        // InkSet: CMYK. A DeviceN file (spot inks on top of the process inks) still sets plain
+        // CMYK — matching Photoshop/AI output, which likewise carries no InkSet/NumberOfInks and
+        // describes the extra channels by an InkNames tag and a Photoshop IRB of swatch colours.
         fields.push((332, Values::Short(vec![1])));
+        if let Some(plates) = l.plates {
+            // The plates by name, in the channels' order: the four process inks first.
+            fields.push((333, Values::Ascii(ink_names(plates))));
+            // Photoshop recognises spot channels by the private IRB (resID 1006 swatch names, 1013
+            // and 1077 swatch colours, 1045 Unicode names) and by *no* ExtraSamples tag — one
+            // makes it open the file's extra channels as plain alpha. So none is written here.
+            fields.push((34377, Values::Undefined(photoshop_irb(plates))));
+        }
     }
     if img.alpha {
         // Unassociated alpha.
@@ -273,6 +298,115 @@ pub fn write(img: &Image, l: &Layout) -> Result<Vec<u8>, String> {
     out.extend(extra);
     out.extend(strips);
     Ok(out)
+}
+
+/// The plates' names as an ASCII `InkNames` value: the process inks `Cyan\0Magenta\0Yellow\0Black\0`
+/// then every spot ink, each NUL-terminated and the whole list NUL-terminated — the same tag
+/// Photoshop and Illustrator write for a DeviceN TIFF.
+fn ink_names<'a>(plates: &[InkPlate<'a>]) -> Vec<u8> {
+    static PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
+    let mut out = process_names();
+    for p in &plates[PROCESS.len().min(plates.len())..] {
+        out.extend_from_slice(p.name.as_bytes());
+        out.push(0);
+    }
+    out
+}
+
+/// The process-ink names as bytes with trailing NULs.
+fn process_names() -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in ["Cyan", "Magenta", "Yellow", "Black"] {
+        out.extend_from_slice(n.as_bytes());
+        out.push(0);
+    }
+    out
+}
+
+/// The Photoshop Image Resource Block (tag 34377) carrying the spot swatches' names and colours, so
+/// Photoshop opens the DeviceN TIFF's extra channels as spot inks (named, tinted) instead of plain
+/// alpha. Four resources, each `8BIM` + `id` + `namelen` + `name`(even) + `datalen` + `data`(even):
+/// 1006 Alpha Names (GBK, length-prefixed per name), 1013 Display Info (spot CMYK per name), 1045
+/// Unicode Alpha Names (UTF-16), 1077 Display Info 2 (spot preview colour). The CMYK-value bytes
+/// mirror what Adobe's own export writes (tested against Photoshop-opened reference files).
+fn photoshop_irb<'a>(plates: &[InkPlate<'a>]) -> Vec<u8> {
+    let spots: Vec<&InkPlate> = plates.iter().skip(4.min(plates.len())).filter(|p| p.cmyk.is_some()).collect();
+    if spots.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // 1006: Alpha Names — one length-prefixed Pascal name per spot, GBK.
+    let mut alpha = Vec::new();
+    for p in &spots {
+        let gbk = crate::encode::gbk(p.name);
+        let n = gbk.len().min(0xFF);
+        alpha.push(n as u8);
+        alpha.extend(&gbk[..n]);
+    }
+    irb_resource(&mut out, 1006, &alpha);
+    // 1013: Display Info — header (1, n), then per spot: version 2, CMYK u16 (0..65535), opacity 0,
+    // kind 2 (spot), padding 0.
+    let mut display = Vec::new();
+    display.extend(1u16.to_be_bytes());
+    display.extend((spots.len() as u16).to_be_bytes());
+    for p in &spots {
+        let c = p.cmyk.unwrap().map(|v| u16::from(v) * 257);
+        display.extend(2u16.to_be_bytes());
+        display.extend(c[0].to_be_bytes());
+        display.extend(c[1].to_be_bytes());
+        display.extend(c[2].to_be_bytes());
+        display.extend(c[3].to_be_bytes());
+        display.extend(0u16.to_be_bytes()); // opacity
+        display.push(2); // kind = spot
+        display.push(0); // padding
+    }
+    irb_resource(&mut out, 1013, &display);
+    // 1045: Unicode Alpha Names — count of UTF-16 code units, then each name + NUL in UTF-16BE.
+    let mut count = 0u32;
+    for p in &spots {
+        count += p.name.encode_utf16().count() as u32 + 1;
+    }
+    let mut unicode = Vec::new();
+    unicode.extend(count.to_be_bytes());
+    for p in &spots {
+        for u in p.name.encode_utf16() {
+            unicode.extend(u.to_be_bytes());
+        }
+        unicode.extend(&[0, 0]);
+    }
+    irb_resource(&mut out, 1045, &unicode);
+    // 1077: Display Info 2 — version 1, then per spot: CS=2 (CMYK), the inverse CMYK u16, a u16
+    // zero pad, then kind=2 (spot) byte; 13 bytes each.
+    let mut disp2 = Vec::new();
+    disp2.extend(1u32.to_be_bytes());
+    for p in &spots {
+        let c = p.cmyk.unwrap().map(|v| (255 - u16::from(v)) * 257);
+        disp2.extend(2u16.to_be_bytes());
+        disp2.extend(c[0].to_be_bytes());
+        disp2.extend(c[1].to_be_bytes());
+        disp2.extend(c[2].to_be_bytes());
+        disp2.extend(c[3].to_be_bytes());
+        disp2.extend(0u16.to_be_bytes()); // zero
+        disp2.push(2); // kind = spot
+    }
+    irb_resource(&mut out, 1077, &disp2);
+    out
+}
+
+/// Append one `8BIM` resource to `buf` — id, empty name (length 0, already even), then the data
+/// with a 4-byte length and odd-length data padded — as the TIFF's Photoshop IRB (tag 34377).
+fn irb_resource(buf: &mut Vec<u8>, id: u16, data: &[u8]) {
+    buf.extend_from_slice(b"8BIM");
+    buf.extend(id.to_be_bytes());
+    buf.push(0); // name length
+    // The name field is (length byte + name) padded to an even length; with an empty name its
+    // length + pad is 2 bytes, so a pad byte follows the length before the data length.
+    buf.push(0);
+    buf.extend((data.len() as u32).to_be_bytes());
+    buf.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        buf.push(0);
+    }
 }
 
 /// A resolution as a rational, to a hundredth of a pixel per inch.
@@ -321,11 +455,15 @@ pub struct TiffOptions {
     pub byte_order: ByteOrder,
     /// Embed the colour profile of the colour model.
     pub embed_icc: bool,
+    /// Export a DeviceN (multi-channel) TIFF with one sample per document plate — the process
+    /// inks and the spot inks alike, named in an `InkNames` tag with their colours — instead of a
+    /// plain CMYK (four samples). [`crate::Renderer::export_region`] draws a plate channel a time.
+    pub device_n: bool,
 }
 
 impl Default for TiffOptions {
     fn default() -> Self {
-        Self { color_model: ColorModel::Rgb, lzw: true, byte_order: ByteOrder::Little, embed_icc: true }
+        Self { color_model: ColorModel::Rgb, lzw: true, byte_order: ByteOrder::Little, embed_icc: true, device_n: false }
     }
 }
 
@@ -361,5 +499,21 @@ pub(crate) fn encode_samples(px: &[u8], width: u32, height: u32, ppi: f64, o: &T
     let samples = (model.channels() + usize::from(alpha)) as u16;
     let image = Image { width, height, data: &data, photometric, samples, bits: 8, alpha };
     let compression = if o.lzw { Compression::Lzw } else { Compression::None };
-    write(&image, &Layout { byte_order: o.byte_order, compression, ppi, icc: icc.as_deref() })
+    write(&image, &Layout { byte_order: o.byte_order, compression, ppi, icc: icc.as_deref(), plates: None })
+}
+
+/// One ink-amount byte per document plate a pixel (`channels` of them, the order of `plates`) as a
+/// DeviceN TIFF: `Photometric::Separated` with a sample a plate, every plate named (NUL terminated)
+/// in the `InkNames` tag of the plates' order. `plates.len()` must equal `channels` and say what
+/// each channel stands for.
+pub(crate) fn encode_device_n(px: &[u8], width: u32, height: u32, ppi: f64, o: &TiffOptions, plates: &[InkPlate]) -> Result<Vec<u8>, String> {
+    let n = plates.len();
+    if n == 0 || u32::try_from(n).unwrap_or(0) == 0 {
+        return Err("a DeviceN TIFF needs at least one ink".into());
+    }
+    // No colour profile: an ink profile would describe four CMYK channels but a DeviceN file has
+    // one a plate (spot inks included), so embedding one makes readers refuse the colour space.
+    let image = Image { width, height, data: px, photometric: Photometric::Separated, samples: n as u16, bits: 8, alpha: false };
+    let compression = if o.lzw { Compression::Lzw } else { Compression::None };
+    write(&image, &Layout { byte_order: o.byte_order, compression, ppi, icc: None, plates: Some(plates) })
 }

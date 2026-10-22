@@ -151,7 +151,8 @@ fn packbits_and_bilevel_images_decode() {
     // 10 × 3 at one bit a pixel: two bytes a row, WhiteIsZero.
     let rows = [0b1010_1010u8, 0b1100_0000, 0xFF, 0xC0, 0, 0];
     let image = Image { width: 10, height: 3, data: &rows, photometric: Photometric::WhiteIsZero, samples: 1, bits: 1, alpha: false };
-    let file = t::write(&image, &Layout { byte_order: ByteOrder::Big, compression: Compression::PackBits, ppi: 72.0, icc: None }).unwrap();
+    let file =
+        t::write(&image, &Layout { byte_order: ByteOrder::Big, compression: Compression::PackBits, ppi: 72.0, icc: None, plates: None }).unwrap();
     let mut d = decoder(&file);
     assert_eq!(d.colortype().unwrap(), tiff::ColorType::Gray(1));
     assert_eq!(d.get_tag_unsigned::<u16>(Tag::Compression).unwrap(), 32773);
@@ -159,7 +160,7 @@ fn packbits_and_bilevel_images_decode() {
     assert_eq!(pixels(&file), rows.map(|b| !b));
     // A buffer that doesn't match the size is refused, not written.
     let short = Image { data: &rows[..5], ..image };
-    assert!(t::write(&short, &Layout { byte_order: ByteOrder::Little, compression: Compression::None, ppi: 72.0, icc: None }).is_err());
+    assert!(t::write(&short, &Layout { byte_order: ByteOrder::Little, compression: Compression::None, ppi: 72.0, icc: None, plates: None }).is_err());
 }
 
 #[test]
@@ -181,4 +182,32 @@ fn packbits_round_trips() {
         }
         assert_eq!(out, data);
     }
+}
+
+#[test]
+fn device_n_writes_a_world_readable_separated_tiff() {
+    // 4 process + 2 spot plates, 6×4 px. Each pixel's samples are chunky (a sample a plate).
+    let n = 6usize;
+    let (w, h) = (6u32, 4u32);
+    let px: Vec<u8> = (0..w as usize * h as usize).flat_map(|i| (0..n).map(move |k| (i * 7 + k * 11) as u8)).collect();
+    let plates: Vec<t::InkPlate> =
+        [("Cyan", None), ("Magenta", None), ("Yellow", None), ("Black", None), ("SpotRed", Some([255, 0, 0, 0])), ("SpotBlue", Some([0, 0, 255, 0]))]
+            .iter()
+            .map(|(name, cmyk)| t::InkPlate { name, cmyk: *cmyk })
+            .collect();
+    let file = t::encode_device_n(&px, w, h, 72.0, &opts(ColorModel::Cmyk), &plates).unwrap();
+    let mut d = decoder(&file);
+    assert_eq!(d.get_tag_unsigned::<u16>(Tag::PhotometricInterpretation).unwrap(), 5, "separated");
+    assert_eq!(d.get_tag_unsigned::<u16>(Tag::SamplesPerPixel).unwrap(), n as u16, "samples");
+    // Photoshop-compatible DeviceN: an InkNames(333) tag lists every plate, a Photoshop IRB
+    // (34377) carries the spot swatches, and there is *no* ExtraSamples(338) tag — that one would
+    // open in Photoshop as alpha channels rather than spot inks.
+    let has_333 = file.windows(2).any(|w| w[0] == 0x4D && w[1] == 0x01); // 333 little-endian
+    assert!(has_333, "InkNames(333) must be present");
+    let has_34377 = file.windows(2).any(|w| w[0] == 0x39 && w[1] == 0x86); // 34377 = 0x8639, little-endian
+    assert!(has_34377, "Photoshop IRB (34377) must be present");
+    // Both spot names must appear in the InkNames text.
+    assert!(file.windows(7).any(|w| &w[..7] == b"SpotRed") || file.windows(8).any(|w| &w[..8] == b"SpotRed\0"), "spot name in InkNames");
+    // No ExtraSamples(338) (0x52 0x01 tag).
+    assert!(!file.windows(2).any(|w| w[0] == 0x52 && w[1] == 0x01), "no ExtraSamples(338), or Photoshop opens spots as alpha");
 }
