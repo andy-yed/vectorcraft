@@ -2546,6 +2546,17 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
                 ),
                 Sep,
                 sub(
+                    "Trap",
+                    vec![
+                        c("Auto", "object.trap.auto"),
+                        c("Spread", "object.trap.spread"),
+                        c("Choke", "object.trap.choke"),
+                        c("Both Ways", "object.trap.both"),
+                        Sep,
+                        panel("Options…", crate::panels::trap::ID),
+                    ],
+                ),
+                sub(
                     "Path",
                     vec![
                         c("Join", "path.join"),
@@ -2972,6 +2983,7 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
                 panel("Symbols", "symbols"),
                 panel("Transform", "transform"),
                 panel("Transparency", "transparency"),
+                panel("Trap", crate::panels::trap::ID),
                 sub(
                     "Type",
                     vec![

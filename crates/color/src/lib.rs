@@ -102,6 +102,19 @@ impl Color {
     pub fn to_lab(&self) -> cms::Lab {
         cms::active().lab(self)
     }
+    /// Perceptual lightness 0..1 for trap direction (明度优先): Lab is already perceptually
+    /// uniform, so it uses L* itself; the other models become display RGB (the profile-free
+    /// formula, so trapping never depends on the active colour settings) and take Rec. 709 luma.
+    /// The lighter of two adjacent colour blocks spreads outward and the darker chokes inward.
+    pub fn luminance(&self) -> f32 {
+        match *self {
+            Color::Lab { l, .. } => (l / 100.0).clamp(0.0, 1.0),
+            _ => {
+                let [r, g, b] = self.to_rgb_uncalibrated();
+                (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0)
+            }
+        }
+    }
     /// Colour-managed CMYK in the working CMYK space with `intent` (see [`Color::to_cmyk`] for the
     /// profile-free formula).
     pub fn to_cmyk_managed(&self, intent: cms::Intent) -> [f32; 4] {
@@ -449,6 +462,19 @@ mod tests {
             let [h, s, v] = c.to_hsb();
             assert_eq!(Color::from_hsb(h, s, v).to_hex(), hex, "{hex}");
         }
+    }
+
+    #[test]
+    fn luminance_ranks_lightness_for_trapping() {
+        // 方案一明度优先: white lighter than black, cyan lighter than the rich black it traps into.
+        assert!(Color::WHITE.luminance() > 0.99);
+        assert!(Color::BLACK.luminance() < 0.01);
+        assert!(Color::cmyk(1.0, 0.0, 0.0, 0.0).luminance() > Color::cmyk(0.0, 0.0, 0.0, 1.0).luminance());
+        assert!(Color::gray(0.2).luminance() > Color::gray(0.9).luminance());
+        assert!(Color::rgb(1.0, 0.9, 0.8).luminance() > Color::rgb(0.2, 0.1, 0.05).luminance());
+        // Lab L* maps directly (L* 0..100 → 0..1), already drawn from its own lightness.
+        assert!((Color::lab(90.0, 0.0, 0.0).luminance() - 0.9).abs() < 1e-3);
+        assert!((Color::lab(10.0, 0.0, 0.0).luminance() - 0.1).abs() < 1e-3);
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub mod overprint;
 pub mod pattern;
 pub mod perspective;
 mod pixels;
+pub mod trapping;
 pub use pixels::MAX_RASTER_ALLOC;
 pub mod placed_document;
 pub mod profiles;
@@ -123,6 +124,7 @@ pub use text::{
     SingleWordJustify, TabAlign, TabStop, TextKind, TextObject, TextRun, TextStyleDef, TextWrap, VerticalAlign, WrapShape,
 };
 pub use trace::TraceView;
+pub use trapping::{NoTrapReason, TrapDirection, TrapProcessPreset, TrapSpec};
 pub use variables::{DataSet, DataValue, Variable, VariableKind, Variables};
 pub use vectorcraft_color as color;
 pub use vectorcraft_geom as geom;

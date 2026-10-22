@@ -84,6 +84,7 @@ mod textedit;
 pub mod textstyles;
 pub(crate) mod textwrap;
 pub(crate) mod threads;
+mod trap;
 pub(crate) mod typecmd;
 mod typemenu;
 mod variablecmds;
@@ -263,6 +264,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(distortcmds::specs());
         v.extend(paint::proxy_specs());
         v.extend(overprint::specs());
+        v.extend(trap::specs());
         v.extend(swatchlib::specs());
         v.extend(freeform::specs());
         v.extend(flatten::specs());
