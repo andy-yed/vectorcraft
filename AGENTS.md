@@ -11,6 +11,28 @@ Formerly **DrawCraft** (renamed 2026-10-01): old `.drawcraft` files and `"format
 
 `plan/` is gitignored (local only).
 
+## Commit and push every change (owner preference, 2026-12-06)
+
+- **Commit as you go, without being asked.** End each unit of work with a commit: stage the change
+  (`git add -A`; `dist/`, `target/` and other ignored paths stay out), read `git diff --cached`,
+  then commit. One commit per logical change.
+- **Push it.** Run `git push origin HEAD` after the commit. `origin` is
+  `https://github.com/andy-yed/vectorcraft.git` (the owner's fork; upstream is
+  `storytold/vectorcraft`). Never rewrite pushed history: if a push is rejected, fetch, rebase onto
+  the remote branch and push again.
+- **Message:** the project's commit style — a task id when there is one (`M2.1: pen tool`),
+  otherwise a short summary; the body says what changed and why, and names the commands, panels or
+  formats a user-visible change touches.
+- **Sandbox:** `.git` is outside the agent sandbox's write grant, so git commands that write
+  (`fetch`, `commit`, `push`, `rebase`) need `sandbox_permissions: danger-full-access`; the owner has
+  approved that for this checkout. Read-only git (`status`, `log`, `diff`, `show`, `ls-remote`) runs
+  confined.
+- **Gate:** code changes run `cargo xtask ci` before the commit (`cargo xtask ci` under "Running and
+  looking at the app"); a documentation-only change skips it. If the gate cannot run here (missing
+  toolchain, no network), say so in the reply and still commit the reviewed change.
+- If credentials or the network block the push, commit locally, say so plainly, and give the one
+  command that finishes the push.
+
 ## Non-negotiables
 - **Clean-room: never use Adobe software (absolute rule, from the project owner).** Adobe's Terms of Use forbid reverse engineering, including observing a program's inputs and outputs to recreate it. So:
   - Never launch, run, script, automate (COM, AppleScript, ExtendScript, UI automation), screenshot or measure Illustrator or any other Adobe application, and never compare our output against one. Don't make test files with them, not even "synthetic" ones.
